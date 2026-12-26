@@ -19,6 +19,22 @@ if (usePostgres)
 {
     var connection = builder.Configuration.GetConnectionString("PostgresConnection")
         ?? throw new InvalidOperationException("PostgresConnection is required.");
+    if (connection.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase) ||
+        connection.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+    {
+        var uri = new Uri(connection);
+        var credentials = uri.UserInfo.Split(':', 2);
+        if (credentials.Length != 2) throw new InvalidOperationException("Invalid PostgreSQL URI.");
+        connection = new Npgsql.NpgsqlConnectionStringBuilder
+        {
+            Host = uri.Host.Replace("-pooler.", ".", StringComparison.OrdinalIgnoreCase),
+            Port = uri.IsDefaultPort ? 5432 : uri.Port,
+            Database = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/')),
+            Username = Uri.UnescapeDataString(credentials[0]),
+            Password = Uri.UnescapeDataString(credentials[1]),
+            SslMode = Npgsql.SslMode.VerifyFull
+        }.ConnectionString;
+    }
     builder.Services.AddDbContext<PostgresAppDbContext>(options => options.UseNpgsql(connection));
     builder.Services.AddScoped<AppDbContext>(services => services.GetRequiredService<PostgresAppDbContext>());
 }
