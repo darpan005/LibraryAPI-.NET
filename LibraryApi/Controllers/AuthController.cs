@@ -18,6 +18,8 @@ namespace LibraryApi.Controllers
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterDto dto)
         {
+            if (System.Text.Encoding.UTF8.GetByteCount(dto.Password) > 72)
+                return BadRequest(new { message = "Password must be at most 72 UTF-8 bytes." });
             var result = await _auth.RegisterAsync(dto);
             if (result == null) return BadRequest("Email already exists.");
             return Ok(new { message = result });
@@ -28,7 +30,7 @@ namespace LibraryApi.Controllers
         {
             var token = await _auth.LoginAsync(dto);
             if (token == null) return Unauthorized("Invalid email or password.");
-            return Ok(new { token });
+            return Ok(new { token = token.Token, role = token.Role });
         }
     }
 }

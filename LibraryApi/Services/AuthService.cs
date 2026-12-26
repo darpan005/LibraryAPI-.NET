@@ -22,14 +22,15 @@ namespace LibraryApi.Services
 
         public async Task<string?> RegisterAsync(RegisterDto dto)
         {
-            var exists = await _context.Users.AnyAsync(u => u.Email == dto.Email);
+            var email = dto.Email.Trim().ToLowerInvariant();
+            var exists = await _context.Users.AnyAsync(u => u.Email.ToLower() == email);
             if (exists) return null;
 
             string passwordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password);
 
             var user = new User
             {
-                Email = dto.Email,
+                Email = email,
                 PasswordHash = passwordHash,
                 Role = "Member"
             };
@@ -39,15 +40,16 @@ namespace LibraryApi.Services
             return "Registration successful!";
         }
 
-        public async Task<string?> LoginAsync(LoginDto dto)
+        public async Task<LoginResult?> LoginAsync(LoginDto dto)
         {
-            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
+            var email = dto.Email.Trim().ToLowerInvariant();
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
             if (user == null) return null;
 
             bool isValid = BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash);
             if (!isValid) return null;
 
-            return GenerateJwtToken(user);
+            return new LoginResult(GenerateJwtToken(user), user.Role);
         }
 
         private string GenerateJwtToken(User user)

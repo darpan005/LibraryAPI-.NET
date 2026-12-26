@@ -1,5 +1,5 @@
 const $ = id => document.getElementById(id);
-let token = '', email = '', catalog = [], currentView = 'catalog', submitHandler, toastTimer;
+let token = '', email = '', role = '', catalog = [], currentView = 'catalog', submitHandler, toastTimer;
 const icon = id => '<svg aria-hidden="true"><use href="#' + id + '"/></svg>';
 function notify(message) {
   $('toast').textContent = message;
@@ -16,7 +16,8 @@ async function api(path, options = {}) {
   let data;
   try { data = raw ? JSON.parse(raw) : null; } catch { data = raw; }
   if (!response.ok) {
-    const message = typeof data === 'string' ? data : data?.message || data?.title;
+    const validation = data?.errors ? Object.values(data.errors).flat().join(' ') : '';
+    const message = typeof data === 'string' ? data : validation || data?.message || data?.title;
     throw new Error(message || (response.status === 401 || response.status === 403
       ? 'Sign in with an account that has access to this action.' : 'Request failed (' + response.status + ').'));
   }
@@ -63,8 +64,8 @@ function renderBooks() {
     cell(row, '').append(badge(b.availableCopies > 0 ? 'Available' : 'On loan', b.availableCopies === 0));
     cell(row, b.availableCopies + ' / ' + b.totalCopies);
     const actions = document.createElement('div'); actions.className = 'actions';
-    actions.append(button('Borrow', () => borrowBook(b), b.availableCopies === 0),
-      button('Edit', () => editBook(b)), button('Delete', () => deleteBook(b)));
+    actions.append(button('Borrow', () => borrowBook(b), b.availableCopies === 0));
+    if (role === 'Admin') actions.append(button('Edit', () => editBook(b)), button('Delete', () => deleteBook(b)));
     cell(row, '').append(actions); body.append(row);
   }
   $('bookFoot').textContent = 'Showing ' + filtered.length + ' of ' + catalog.length + ' titles';
@@ -94,31 +95,46 @@ $('dialogForm').addEventListener('submit', async e => {
   finally { $('submit').disabled = false; }
 });
 $('closeDialog').onclick = $('cancel').onclick = () => $('dialog').close();
-function signIn(register = false) {
-  openDialog(register ? 'Create member account' : 'Sign in', register ? 'Register' : 'Sign in', () => {
-    field('Email', 'email', 'email');
-    field('Password', 'password', 'password', '', { minLength: 6 });
-    const switcher = document.createElement('button'); switcher.type = 'button'; switcher.className = 'action';
-    switcher.style.marginTop = '14px'; switcher.textContent = register ? 'Already a member? Sign in' : 'Create a member account';
-    switcher.onclick = () => { $('dialog').close(); signIn(!register); }; $('fields').append(switcher);
+function signIn(register = false, initialEmail = '') {
+  openDialog(register ? 'Create member account' : 'Sign in', register ? 'Create account' : 'Sign in', () => {
+    field('Email', 'email', 'email', initialEmail, { autocomplete: 'email' });
+    field('Password', 'password', 'password', '', { minLength: 6, autocomplete: register ? 'new-password' : 'current-password' });
+    const switcher = document.createElement('button');
+    switcher.type = 'button'; switcher.className = 'action'; switcher.style.marginTop = '14px';
+    switcher.textContent = register ? 'Already a member? Sign in' : 'New customer? Create an account';
+    switcher.onclick = () => {
+      const enteredEmail = $('field-email').value;
+      $('dialog').close(); signIn(!register, enteredEmail);
+    };
+    $('fields').append(switcher);
   }, async data => {
-    if (register) {
-      await api('auth/register', json('POST', data));
-      $('dialog').close(); notify('Account created. Please sign in.'); signIn(); return;
+    data.email = data.email.trim().toLowerCase();
+    if (register) await api('auth/register', json('POST', data));
+    let result;
+    try { result = await api('auth/login', json('POST', data)); }
+    catch (err) {
+      if (register) { $('dialog').close(); notify('Account created. Please sign in.'); signIn(false, data.email); return; }
+      throw err;
     }
-    const result = await api('auth/login', json('POST', data));
-    token = result.token; email = data.email; updateAccount();
-    $('dialog').close(); notify('Signed in.'); if (currentView === 'loans') loadLoans();
+    token = result.token; email = data.email; role = result.role || 'Member';
+    updateAccount(); renderBooks();
+    $('dialog').close(); notify(register ? 'Account created. You are signed in.' : 'Signed in.');
+    if (currentView === 'loans') loadLoans();
   });
 }
 function updateAccount() {
   $('accountName').textContent = email;
   $('accountButton').innerHTML = icon('user') + (token ? ' Sign out' : ' Sign in');
+  $('registerButton').hidden = !!token;
+  $('addBook').hidden = role !== 'Admin' || currentView !== 'catalog';
+  $('loansNav').hidden = role !== 'Admin';
 }
+$('registerButton').onclick = () => signIn(true);
 $('accountButton').onclick = () => {
   if (!token) return signIn();
-  token = ''; email = ''; updateAccount(); notify('Signed out.');
+  token = ''; email = ''; role = ''; updateAccount(); notify('Signed out.');
   if (currentView === 'loans') showView('catalog');
+  renderBooks();
 };
 function requireSession() {
   if (token) return true;
@@ -193,7 +209,7 @@ function showView(view) {
   const isCatalog = view === 'catalog';
   $('catalogView').hidden = !isCatalog; $('loansView').hidden = isCatalog;
   $('catalogNav').classList.toggle('active', isCatalog); $('loansNav').classList.toggle('active', !isCatalog);
-  $('addBook').hidden = !isCatalog;
+  $('addBook').hidden = !isCatalog || role !== 'Admin';
   $('crumb').textContent = isCatalog ? 'Catalog' : 'Loan desk';
   $('pageTitle').textContent = isCatalog ? 'Book catalog' : 'Loan desk';
   $('pageDesc').textContent = isCatalog ? 'Browse the collection and manage book availability.' : 'Track due dates and returns across the collection.';
@@ -205,3 +221,4 @@ $('addBook').onclick = () => editBook();
 $('search').addEventListener('input', renderBooks);
 $('activeOnly').onchange = loadLoans;
 loadBooks();
+updateAccount();
