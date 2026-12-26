@@ -18,3 +18,8 @@ services:
         value: LibraryApi
       - key: Jwt__Audience
         value: LibraryClient
+
+      - key: BootstrapAdmin__Email
+        value: admin@folio-library.invalid
+      - key: BootstrapAdmin__Password
+        generateValue: true
