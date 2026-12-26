@@ -31,7 +31,7 @@ namespace LibraryApi.Services
             {
                 Email = dto.Email,
                 PasswordHash = passwordHash,
-                Role = dto.Role
+                Role = "Member"
             };
 
             await _context.Users.AddAsync(user);

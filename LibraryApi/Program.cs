@@ -6,15 +6,34 @@ using LibraryApi.Data;
 using LibraryApi.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+if (builder.Environment.IsDevelopment())
+{
+    builder.Configuration.AddJsonFile("appsettings.Local.json", optional: true)
+        .AddEnvironmentVariables().AddCommandLine(args);
+}
+var usePostgres = string.Equals(builder.Configuration["DatabaseProvider"], "Postgres",
+    StringComparison.OrdinalIgnoreCase);
 
 builder.Services.AddControllers();
-
-builder.Services.AddDbContext<AppDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+if (usePostgres)
+{
+    var connection = builder.Configuration.GetConnectionString("PostgresConnection")
+        ?? throw new InvalidOperationException("PostgresConnection is required.");
+    builder.Services.AddDbContext<PostgresAppDbContext>(options => options.UseNpgsql(connection));
+    builder.Services.AddScoped<AppDbContext>(services => services.GetRequiredService<PostgresAppDbContext>());
+}
+else
+{
+    builder.Services.AddDbContext<AppDbContext>(options =>
+        options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+}
 
 builder.Services.AddScoped<IAuthService, AuthService>();
-
-var key = Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!);
+var jwtKey = builder.Configuration["Jwt:Key"]
+    ?? throw new InvalidOperationException("Jwt:Key is required.");
+if (!builder.Environment.IsDevelopment() && jwtKey.Length < 32)
+    throw new InvalidOperationException("Use a unique JWT signing key of at least 32 characters.");
+var key = Encoding.UTF8.GetBytes(jwtKey);
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -30,16 +49,37 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidateLifetime = true
         };
     });
-
 builder.Services.AddAuthorization();
 
 var app = builder.Build();
+if (usePostgres && app.Configuration.GetValue<bool>("DatabaseMigrate"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<PostgresAppDbContext>();
+    await db.Database.MigrateAsync();
+    var adminEmail = app.Configuration["BootstrapAdmin:Email"];
+    var adminPassword = app.Configuration["BootstrapAdmin:Password"];
+    if (!string.IsNullOrWhiteSpace(adminEmail) && !string.IsNullOrWhiteSpace(adminPassword))
+    {
+        if (adminPassword.Length < 12)
+            throw new InvalidOperationException("Bootstrap admin password must be at least 12 characters.");
+        var existing = await db.Users.FirstOrDefaultAsync(x => x.Email == adminEmail.Trim());
+        if (existing == null)
+        {
+            db.Users.Add(new LibraryApi.Models.User { Email = adminEmail.Trim(),
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(adminPassword), Role = "Admin" });
+            await db.SaveChangesAsync();
+        }
+        else if (existing.Role != "Admin")
+            throw new InvalidOperationException("Bootstrap email belongs to an existing non-admin account.");
+    }
+}
 
-app.UseHttpsRedirection();
-
+if (!usePostgres) app.UseHttpsRedirection();
+app.UseDefaultFiles();
+app.UseStaticFiles();
 app.UseAuthentication();
 app.UseAuthorization();
-
+app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapControllers();
-
 app.Run();

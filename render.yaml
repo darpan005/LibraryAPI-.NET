@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: folio-library
+    runtime: docker
+    rootDir: LibraryApi
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DatabaseProvider
+        value: Postgres
+      - key: DatabaseMigrate
+        value: "true"
+      - key: ConnectionStrings__PostgresConnection
+        sync: false
+      - key: Jwt__Key
+        generateValue: true
+      - key: Jwt__Issuer
+        value: LibraryApi
+      - key: Jwt__Audience
+        value: LibraryClient
